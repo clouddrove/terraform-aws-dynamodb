@@ -178,13 +178,15 @@ variable "dynamodb_attributes" {
 
 variable "global_secondary_index_map" {
   type = list(object({
-    hash_key           = string
-    name               = string
-    non_key_attributes = list(string)
-    projection_type    = string
-    range_key          = string
-    read_capacity      = number
-    write_capacity     = number
+    hash_key             = string
+    name                 = string
+    non_key_attributes   = list(string)
+    projection_type      = string
+    range_key            = optional(string)
+    read_capacity        = optional(number)
+    write_capacity       = optional(number)
+    on_demand_throughput = optional(any)
+    warm_throughput      = optional(any)
   }))
   default     = []
   description = "Additional global secondary indexes in the form of a list of mapped values"
@@ -202,7 +204,7 @@ variable "local_secondary_index_map" {
 }
 
 variable "replicas" {
-  type        = list(string)
+  type        = any
   default     = []
   description = "List of regions to create replica"
 }
@@ -211,4 +213,94 @@ variable "dynamodb_indexes" {
   type        = list(string)
   default     = [""]
   description = "List of DynamoDB indexes"
+}
+
+variable "create_table" {
+  type        = bool
+  default     = true
+  description = "Controls whether the DynamoDB table and associated resources are created"
+}
+
+variable "table_class" {
+  type        = string
+  default     = null
+  description = "Storage class of the table. Valid values are STANDARD and STANDARD_INFREQUENT_ACCESS"
+}
+
+variable "point_in_time_recovery_period_in_days" {
+  type        = number
+  default     = null
+  description = "Number of preceding days for continuous backup retention"
+}
+
+variable "on_demand_throughput" {
+  type        = any
+  default     = {}
+  description = "Maximum read and write request units for on-demand throughput"
+}
+
+variable "warm_throughput" {
+  type        = any
+  default     = {}
+  description = "Warm read and write throughput for the table"
+}
+
+variable "resource_policy" {
+  type        = string
+  default     = null
+  description = "JSON resource-based policy for the DynamoDB table"
+}
+
+variable "region" {
+  type        = string
+  default     = null
+  description = "Region where the DynamoDB table is managed"
+}
+
+variable "timeouts" {
+  type = map(string)
+  default = {
+    create = "10m"
+    update = "60m"
+    delete = "10m"
+  }
+  description = "Terraform resource management timeouts"
+}
+
+variable "import_table" {
+  type        = any
+  default     = {}
+  description = "Configuration for importing S3 data into a new DynamoDB table"
+}
+
+variable "restore_date_time" {
+  type        = string
+  default     = null
+  description = "Point-in-time recovery timestamp to restore"
+}
+
+variable "restore_source_name" {
+  type        = string
+  default     = null
+  description = "Name of the table to restore"
+}
+
+variable "restore_source_table_arn" {
+  type        = string
+  default     = null
+  description = "ARN of the source table for cross-region restore"
+}
+
+variable "restore_to_latest_time" {
+  type        = bool
+  default     = null
+  description = "Restore to the most recent point-in-time recovery point"
+}
+
+variable "global_table_witness" {
+  type = object({
+    region_name = optional(string)
+  })
+  default     = null
+  description = "Witness region for a Multi-Region Strong Consistency global table"
 }
