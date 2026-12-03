@@ -37,7 +37,7 @@ prerequesties:
 providers:
   - name: aws
     url: https://aws.amazon.com/
-    version: ">= 5.31.0"
+    version: ">= 5.80.0"
 
 module_dependencies:
   - name: Labels Module
