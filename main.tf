@@ -15,7 +15,7 @@ module "labels" {
 }
 
 locals {
-  enabled = var.enabled
+  enabled = var.enabled && var.create_table
 
   attributes = concat(
     [
@@ -62,15 +62,21 @@ resource "null_resource" "local_secondary_index_names" {
 #Module      : DynamoDB Table
 #Description : Provides a DynamoDB table resource
 resource "aws_dynamodb_table" "default" {
-  count            = local.enabled ? 1 : 0
-  name             = module.labels.id
-  billing_mode     = var.billing_mode
-  read_capacity    = var.billing_mode == "PROVISIONED" ? var.autoscale_min_read_capacity : null
-  write_capacity   = var.billing_mode == "PROVISIONED" ? var.autoscale_min_write_capacity : null
-  hash_key         = var.hash_key
-  range_key        = var.range_key
-  stream_enabled   = length(var.replicas) > 0 ? true : var.enable_streams
-  stream_view_type = length(var.replicas) > 0 || var.enable_streams ? var.stream_view_type : ""
+  count                    = local.enabled ? 1 : 0
+  name                     = module.labels.id
+  billing_mode             = var.billing_mode
+  read_capacity            = var.billing_mode == "PROVISIONED" ? var.autoscale_min_read_capacity : null
+  write_capacity           = var.billing_mode == "PROVISIONED" ? var.autoscale_min_write_capacity : null
+  hash_key                 = var.hash_key
+  range_key                = var.range_key
+  region                   = var.region
+  table_class              = var.table_class
+  restore_date_time        = var.restore_date_time
+  restore_source_name      = var.restore_source_name
+  restore_source_table_arn = var.restore_source_table_arn
+  restore_to_latest_time   = var.restore_to_latest_time
+  stream_enabled           = length(var.replicas) > 0 ? true : var.enable_streams
+  stream_view_type         = length(var.replicas) > 0 || var.enable_streams ? var.stream_view_type : ""
 
   deletion_protection_enabled = var.deletion_protection_enabled
 
@@ -81,7 +87,65 @@ resource "aws_dynamodb_table" "default" {
   }
 
   point_in_time_recovery {
-    enabled = var.enable_point_in_time_recovery
+    enabled                 = var.enable_point_in_time_recovery
+    recovery_period_in_days = var.point_in_time_recovery_period_in_days
+  }
+
+  dynamic "on_demand_throughput" {
+    for_each = length(var.on_demand_throughput) > 0 ? [var.on_demand_throughput] : []
+    content {
+      max_read_request_units  = try(on_demand_throughput.value.max_read_request_units, null)
+      max_write_request_units = try(on_demand_throughput.value.max_write_request_units, null)
+    }
+  }
+
+  dynamic "warm_throughput" {
+    for_each = length(var.warm_throughput) > 0 ? [var.warm_throughput] : []
+    content {
+      read_units_per_second  = try(warm_throughput.value.read_units_per_second, null)
+      write_units_per_second = try(warm_throughput.value.write_units_per_second, null)
+    }
+  }
+
+  dynamic "import_table" {
+    for_each = length(var.import_table) > 0 ? [var.import_table] : []
+    content {
+      input_format           = import_table.value.input_format
+      input_compression_type = try(import_table.value.input_compression_type, null)
+
+      dynamic "input_format_options" {
+        for_each = try([import_table.value.input_format_options], [])
+
+        content {
+          dynamic "csv" {
+            for_each = try([input_format_options.value.csv], [])
+
+            content {
+              delimiter   = try(csv.value.delimiter, null)
+              header_list = try(csv.value.header_list, null)
+            }
+          }
+        }
+      }
+      s3_bucket_source {
+        bucket       = import_table.value.bucket
+        bucket_owner = try(import_table.value.bucket_owner, null)
+        key_prefix   = try(import_table.value.key_prefix, null)
+      }
+    }
+  }
+
+  dynamic "global_table_witness" {
+    for_each = var.global_table_witness != null ? [var.global_table_witness] : []
+    content {
+      region_name = global_table_witness.value.region_name
+    }
+  }
+
+  timeouts {
+    create = lookup(var.timeouts, "create", null)
+    update = lookup(var.timeouts, "update", null)
+    delete = lookup(var.timeouts, "delete", null)
   }
 
   lifecycle {
@@ -109,6 +173,22 @@ resource "aws_dynamodb_table" "default" {
       range_key          = lookup(global_secondary_index.value, "range_key", null)
       read_capacity      = lookup(global_secondary_index.value, "read_capacity", null)
       write_capacity     = lookup(global_secondary_index.value, "write_capacity", null)
+
+      dynamic "on_demand_throughput" {
+        for_each = try([global_secondary_index.value.on_demand_throughput], [])
+        content {
+          max_read_request_units  = try(on_demand_throughput.value.max_read_request_units, null)
+          max_write_request_units = try(on_demand_throughput.value.max_write_request_units, null)
+        }
+      }
+
+      dynamic "warm_throughput" {
+        for_each = try([global_secondary_index.value.warm_throughput], [])
+        content {
+          read_units_per_second  = try(warm_throughput.value.read_units_per_second, null)
+          write_units_per_second = try(warm_throughput.value.write_units_per_second, null)
+        }
+      }
     }
   }
 
@@ -125,7 +205,10 @@ resource "aws_dynamodb_table" "default" {
   dynamic "replica" {
     for_each = var.replicas
     content {
-      region_name = replica.value
+      region_name            = try(replica.value.region_name, replica.value)
+      kms_key_arn            = try(replica.value.kms_key_arn, null)
+      point_in_time_recovery = try(replica.value.point_in_time_recovery, null)
+      consistency_mode       = try(replica.value.consistency_mode, null)
     }
   }
 
@@ -138,6 +221,13 @@ resource "aws_dynamodb_table" "default" {
   }
 
   tags = module.labels.tags
+}
+
+resource "aws_dynamodb_resource_policy" "default" {
+  count        = local.enabled && var.resource_policy != null ? 1 : 0
+  region       = var.region
+  resource_arn = join("", aws_dynamodb_table.default[*].arn)
+  policy       = var.resource_policy
 }
 
 #Module      : DynamoDB autoscaler
